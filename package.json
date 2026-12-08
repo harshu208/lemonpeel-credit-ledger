@@ -1,0 +1,26 @@
+{
+  "name": "lemonpeel-runner",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Credit ledger + async node runner for Lemonpeel (live assignment)",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "start": "node src/server.ts",
+    "start:fail": "FAIL_RATE=1 node src/server.ts",
+    "typecheck": "tsc",
+    "test": "node --test 'test/**/*.test.ts'",
+    "demo": "bash scripts/demo.sh",
+    "concurrency": "bash scripts/concurrency.sh"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.6",
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2"
+  },
+  "dependencies": {
+    "express": "^5.3.0"
+  }
+}
