@@ -162,18 +162,11 @@ test("runs that are not overdue are not polled", async () => {
   assert.equal(polls, 0);
 });
 
-test("webhook that arrives before submit returns is buffered, then applied", async () => {
-  setProvider({
-    ...okProvider,
-    submit: async () => {
-      handleWebhook({ providerJobId: "pj_early", status: "failed", error: "generation_failed" });
-      return "pj_early";
-    },
-  });
-  const run = created(img, "k");
+test("webhook for an unknown job returns 404 and changes nothing", async () => {
+  created(img, "k");
   await flush();
-  assert.equal(run.status, "failed");
-  assert.deepEqual(credits(), { available: 100, reserved: 0, spent: 0 });
+  assert.equal(handleWebhook({ providerJobId: "pj_unknown", status: "succeeded", output: "x" }).status, 404);
+  assert.deepEqual(credits(), { available: 90, reserved: 10, spent: 0 });
 });
 
 test("ledger history alone rebuilds the balances", async () => {

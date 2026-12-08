@@ -21,7 +21,7 @@ npm run typecheck
 |---|---|---|---|
 | POST | `/nodes` | `{ userId, type, prompt }` | `201` node |
 | POST | `/nodes/:id/run` | `Idempotency-Key` header | `202` new run · `200` replay · `402` insufficient credits · `409` key reused |
-| POST | `/webhooks/provider` | `{ providerJobId, status, output?, error? }` | `200` · `202` unknown job · `400` invalid |
+| POST | `/webhooks/provider` | `{ providerJobId, status, output?, error? }` | `200` · `400` invalid · `404` unknown job |
 | GET | `/runs/:id` | — | run status, output, events, ledger entries |
 | GET | `/users/:id/credits` | — | `{ available, reserved, spent }` |
 | GET | `/users/:id/runs` | — | all runs, `pending` count |

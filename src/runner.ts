@@ -3,7 +3,6 @@ import {
   MAX_IN_FLIGHT_PER_USER,
   SUBMIT_MAX_ATTEMPTS,
   SUBMIT_BACKOFF_BASE_MS,
-  SUBMIT_BACKOFF_MAX_MS,
   RETRYABLE_SUBMIT_ERRORS,
   FIRST_CHECK_MS,
   CHECK_BACKOFF_BASE_MS,
@@ -13,11 +12,10 @@ import {
   POLL_CONCURRENCY,
   POLL_MIN_INTERVAL_MS,
   POLL_RATE_LIMIT_PAUSE_MS,
-  ORPHAN_WEBHOOK_TTL_MS,
 } from "./config.ts";
 import * as ledger from "./ledger.ts";
 import * as mockProvider from "./provider.ts";
-import { db, isTerminal, logEvent, nextRunId, nowIso, type CanvasNode, type NodeType, type Run, type RunStatus } from "./store.ts";
+import { db, isTerminal, logEvent, nextRunId, nowIso, type CanvasNode, type NodeType, type Run } from "./store.ts";
 
 export interface Provider {
   submit(type: NodeType): Promise<string>;
@@ -124,16 +122,11 @@ function freeSlot(run: Run): void {
   pump(run.userId);
 }
 
-export const queuePosition = (run: Run): number | null => {
-  const i = queues.get(run.userId)?.indexOf(run.id) ?? -1;
-  return i === -1 ? null : i + 1;
-};
-
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const errorMessage = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
 function submitBackoff(attempt: number): number {
-  const ceiling = Math.min(SUBMIT_BACKOFF_MAX_MS, SUBMIT_BACKOFF_BASE_MS * 2 ** (attempt - 1));
+  const ceiling = SUBMIT_BACKOFF_BASE_MS * 2 ** (attempt - 1);
   return Math.round(ceiling / 2 + Math.random() * (ceiling / 2));
 }
 
@@ -167,10 +160,7 @@ function markSubmitted(run: Run, providerJobId: string): void {
   active.add(run.id);
   scheduleCheck(run, FIRST_CHECK_MS[run.type]);
   logEvent(run, "submitted", { providerJobId, attempt: run.attempts });
-  drainOrphans(run, providerJobId);
 }
-
-const RANK: Record<RunStatus, number> = { queued: 0, submitted: 1, running: 2, succeeded: 3, failed: 3 };
 
 export type ApplyResult = { applied: boolean; outcome: string };
 
@@ -184,7 +174,7 @@ export function applyProviderUpdate(run: Run, update: ProviderUpdate, source: "w
 
   switch (update.status) {
     case "running":
-      if (RANK[run.status] >= RANK.running) {
+      if (run.status === "running") {
         logEvent(run, "duplicate_ignored", { source, received: "running" });
         return { applied: false, outcome: "duplicate_ignored" };
       }
@@ -223,26 +213,12 @@ function settle(run: Run, status: "succeeded" | "failed", source: string): void 
   freeSlot(run);
 }
 
-const orphans = new Map<string, { firstSeenMs: number; updates: ProviderUpdate[] }>();
-
 export function handleWebhook(update: ProviderUpdate): { status: number; body: Record<string, unknown> } {
   const runId = db.runByJob.get(update.providerJobId);
-  if (!runId) {
-    const o = orphans.get(update.providerJobId) ?? { firstSeenMs: Date.now(), updates: [] };
-    o.updates.push(update);
-    orphans.set(update.providerJobId, o);
-    return { status: 202, body: { ok: true, outcome: "buffered_unknown_job" } };
-  }
+  if (!runId) return { status: 404, body: { error: "unknown_job" } };
   const run = db.runs.get(runId)!;
   const result = applyProviderUpdate(run, update, "webhook");
   return { status: 200, body: { ok: true, runId: run.id, ...result, runStatus: run.status } };
-}
-
-function drainOrphans(run: Run, providerJobId: string): void {
-  const o = orphans.get(providerJobId);
-  if (!o) return;
-  orphans.delete(providerJobId);
-  for (const u of o.updates) applyProviderUpdate(run, u, "webhook");
 }
 
 const active = new Set<string>();
@@ -251,7 +227,6 @@ const pollQueued = new Set<string>();
 let pollsInFlight = 0;
 let lastPollAtMs = 0;
 let pollPausedUntilMs = 0;
-let timer: NodeJS.Timeout | undefined;
 
 function scheduleCheck(run: Run, delayMs: number): void {
   run.nextCheckAtMs = Date.now() + delayMs;
@@ -272,8 +247,6 @@ export function reconcileTick(): void {
     }
   }
   drainPolls(now);
-
-  for (const [jobId, o] of orphans) if (now - o.firstSeenMs > ORPHAN_WEBHOOK_TTL_MS) orphans.delete(jobId);
 }
 
 function drainPolls(now: number): void {
@@ -301,11 +274,6 @@ async function pollOne(runId: string): Promise<void> {
     applyProviderUpdate(run, update, "poll");
   } catch (err) {
     const msg = errorMessage(err);
-    if (msg === "not_found") {
-      run.error = "provider_job_not_found";
-      settle(run, "failed", "poll");
-      return;
-    }
     if (msg === "rate_limited") pollPausedUntilMs = Date.now() + POLL_RATE_LIMIT_PAUSE_MS;
     logEvent(run, "status_check_error", { error: msg });
   }
@@ -315,18 +283,12 @@ async function pollOne(runId: string): Promise<void> {
 }
 
 export function startReconciler(): void {
-  timer ??= setInterval(reconcileTick, RECONCILE_TICK_MS);
-}
-
-export function stopReconciler(): void {
-  if (timer) clearInterval(timer);
-  timer = undefined;
+  setInterval(reconcileTick, RECONCILE_TICK_MS);
 }
 
 export function resetRunner(): void {
   queues.clear();
   inFlight.clear();
-  orphans.clear();
   active.clear();
   pollQueue.length = 0;
   pollQueued.clear();

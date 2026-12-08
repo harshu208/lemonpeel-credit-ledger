@@ -83,7 +83,7 @@ export function resetStore(): void {
   runSeq = 0;
 }
 
-export function runView(run: Run, withEvents = true) {
-  const { submittedAtMs, nextCheckAtMs, checks, holdsSlot, events, id, ...rest } = run;
-  return { runId: id, ...rest, ...(withEvents ? { events } : {}) };
+export function runView(run: Run) {
+  const { submittedAtMs, nextCheckAtMs, checks, holdsSlot, id, ...rest } = run;
+  return { runId: id, ...rest };
 }

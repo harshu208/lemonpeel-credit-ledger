@@ -1,7 +1,7 @@
 import express, { type NextFunction, type Request, type Response } from "express";
 import { PORT, SEED_USERS } from "./config.ts";
 import * as ledger from "./ledger.ts";
-import { handleWebhook, parseProviderUpdate, queuePosition, requestRun, startReconciler, stopReconciler } from "./runner.ts";
+import { handleWebhook, parseProviderUpdate, requestRun, startReconciler } from "./runner.ts";
 import { db, isNodeType, isTerminal, NODE_TYPES, nextNodeId, nowIso, runView, type CanvasNode } from "./store.ts";
 
 const app = express();
@@ -46,9 +46,9 @@ app.post("/nodes/:id/run", (req, res) => {
   const result = requestRun(node, key);
   switch (result.kind) {
     case "created":
-      return res.status(202).json(runView(result.run, false));
+      return res.status(202).json(runView(result.run));
     case "replayed":
-      return res.status(200).set("idempotent-replayed", "true").json(runView(result.run, false));
+      return res.status(200).set("idempotent-replayed", "true").json(runView(result.run));
     case "key_conflict":
       return fail(res, 409, "idempotency_key_reused", {
         message: "This Idempotency-Key was already used for a different node",
@@ -69,7 +69,7 @@ app.post("/webhooks/provider", (req, res) => {
 app.get("/runs/:id", (req, res) => {
   const run = db.runs.get(req.params.id);
   if (!run) return fail(res, 404, "run_not_found");
-  res.json({ ...runView(run), queuePosition: queuePosition(run), ledger: ledger.entriesForRun(run.id) });
+  res.json({ ...runView(run), ledger: ledger.entriesForRun(run.id) });
 });
 
 app.get("/users/:id/credits", (req, res) => {
@@ -87,7 +87,7 @@ app.get("/users/:id/runs", (req, res) => {
     total: runs.length,
     pending: runs.filter((r) => !isTerminal(r.status)).length,
     byStatus,
-    runs: runs.map((r) => runView(r, false)),
+    runs: runs.map((r) => runView(r)),
   });
 });
 
@@ -119,14 +119,6 @@ for (const [id, credits] of Object.entries(SEED_USERS)) {
 }
 
 startReconciler();
-const server = app.listen(PORT, () => {
+app.listen(PORT, () => {
   console.log(`lemonpeel runner listening on http://localhost:${PORT} (FAIL_RATE=${process.env.FAIL_RATE ?? 0.2})`);
 });
-
-for (const sig of ["SIGINT", "SIGTERM"] as const) {
-  process.on(sig, () => {
-    stopReconciler();
-    server.close(() => process.exit(0));
-    setTimeout(() => process.exit(0), 500).unref();
-  });
-}
